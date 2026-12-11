@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  c-projects:
+    name: Build and test C projects
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and run tests for every project with a CMakeLists.txt
+        run: |
+          set -euo pipefail
+          found=0
+          for dir in [0-9][0-9]-*/; do
+            dir="${dir%/}"
+            [ -f "$dir/CMakeLists.txt" ] || continue
+            found=1
+            echo "::group::$dir"
+            cmake -S "$dir" -B "build/$dir" -DCMAKE_BUILD_TYPE=Debug
+            cmake --build "build/$dir" --parallel
+            ctest --test-dir "build/$dir" --output-on-failure
+            echo "::endgroup::"
+          done
+          [ "$found" -eq 1 ] || { echo "No C projects found"; exit 1; }
