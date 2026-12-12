@@ -1,7 +1,7 @@
 # 01 · Ring buffer + UART command-line shell
 
-**Status:** in progress — ring buffer, line editor and tokenizer done and
-tested; command table and dispatch next.
+**Status:** in progress — ring buffer, line editor, tokenizer and command
+dispatch done and tested; host demo next.
 
 A heap-free byte ring buffer and a small command-line shell of the kind every
 MCU product ships for bring-up, factory test and field debugging. Written in
@@ -75,6 +75,54 @@ argument and quotes mid-word), `\"` and `\\` escapes inside quotes, and
 reports unterminated quotes and too many arguments as errors instead of
 guessing.
 
+## Command table and dispatch (done)
+
+`include/shell.h` — wires the line editor and tokenizer to a constant command
+table. The table is `const`, so on an MCU it sits in flash and costs no RAM.
+
+```c
+static int cmd_led(shell_t *sh, size_t argc, char *argv[])
+{
+    /* argc is already guaranteed to be 3: "led", index, state. */
+    shell_printf(sh, "LED %s -> %s\r\n", argv[1], argv[2]);
+    return 0;
+}
+
+static const shell_cmd_t commands[] = {
+    /* name    usage               help             min max handler */
+    { "led",  "<index> <on|off>", "Switch an LED",  2,  2,  cmd_led },
+};
+
+shell_init(&sh, commands, 1, line_buf, sizeof(line_buf), "> ", uart_write, NULL);
+shell_start(&sh);                                  /* prints the prompt */
+
+uint8_t byte;
+while (rb_get(&rx, &byte)) { shell_feed(&sh, (char)byte); }
+```
+
+```text
+> help
+Commands:
+  help [command]        List commands, or show usage of one
+  led <index> <on|off>  Switch an LED
+> led 1
+usage: led <index> <on|off>
+> led 1 on
+LED 1 -> on
+> blink
+unknown command 'blink', type 'help'
+```
+
+| Design choice | Why |
+|---|---|
+| Argument count checked from the table | Handlers only validate values; the usage line is printed for free |
+| Table validated once in `shell_init()` | Missing handler, duplicate name or `min > max` is caught at boot, not when a field engineer types the command |
+| Exact, case-sensitive name match | A typo must never run a different command (`e` is not `erase`) |
+| Built-in `help` / `help <cmd>` | Column-aligned list generated from the table, so docs cannot drift from code |
+| One output callback | The whole shell needs a single "send bytes" function from the platform |
+| `shell_printf()` into a fixed stack buffer | No heap; output longer than the buffer is truncated, never overflowed |
+| Distinct status codes | Scripts and tests can tell unknown command, bad argument count, quote errors and handler failures apart |
+
 ## Build and test
 
 ```sh
@@ -91,3 +139,4 @@ Tests build with AddressSanitizer and UndefinedBehaviorSanitizer by default
 | `ring_buffer` | 10 | 200,000-operation randomized check against a reference model; index counters forced past `SIZE_MAX` |
 | `line_editor` | 13 | CR/LF/CRLF folding, overflow policy, Ctrl-C, escape sequences, exact echo bytes |
 | `tokenizer` | 11 | Quotes and escapes, empty arguments, argument limit, unterminated quotes |
+| `shell` | 19 | Table validation, dispatch, argument-count checks, exact help output, byte-by-byte feed with prompt, over-long lines, `printf` truncation |
