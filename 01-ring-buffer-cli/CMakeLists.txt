@@ -7,21 +7,36 @@ set(CMAKE_C_EXTENSIONS OFF)
 
 option(ENABLE_SANITIZERS "Build host tests with ASan and UBSan" ON)
 
+set(LIB_WARNINGS -Wall -Wextra -Wpedantic -Wconversion -Werror)
+set(TEST_WARNINGS -Wall -Wextra -Wpedantic -Werror)
+
 add_library(ring_buffer src/ring_buffer.c)
 target_include_directories(ring_buffer PUBLIC include)
-target_compile_options(ring_buffer PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Werror)
+target_compile_options(ring_buffer PRIVATE ${LIB_WARNINGS})
+
+add_library(shell src/line_editor.c src/tokenizer.c)
+target_include_directories(shell PUBLIC include)
+target_compile_options(shell PRIVATE ${LIB_WARNINGS})
 
 enable_testing()
 
-add_executable(test_ring_buffer test/test_ring_buffer.c)
+set(TEST_NAMES ring_buffer line_editor tokenizer)
+set(SANITIZED_TARGETS ring_buffer shell)
+
+foreach(name ${TEST_NAMES})
+    add_executable(test_${name} test/test_${name}.c)
+    target_compile_options(test_${name} PRIVATE ${TEST_WARNINGS})
+    add_test(NAME ${name} COMMAND test_${name})
+    list(APPEND SANITIZED_TARGETS test_${name})
+endforeach()
+
 target_link_libraries(test_ring_buffer PRIVATE ring_buffer)
-target_compile_options(test_ring_buffer PRIVATE -Wall -Wextra -Wpedantic -Werror)
+target_link_libraries(test_line_editor PRIVATE shell)
+target_link_libraries(test_tokenizer PRIVATE shell)
 
 if(ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    foreach(tgt ring_buffer test_ring_buffer)
+    foreach(tgt ${SANITIZED_TARGETS})
         target_compile_options(${tgt} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
         target_link_options(${tgt} PRIVATE -fsanitize=address,undefined)
     endforeach()
 endif()
-
-add_test(NAME ring_buffer COMMAND test_ring_buffer)
