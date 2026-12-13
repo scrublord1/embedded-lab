@@ -1,0 +1,8 @@
+help
+led 2 on
+led 0 toggle
+led 7 on
+echo "hello   world" from the host
+help led
+blink
+stats

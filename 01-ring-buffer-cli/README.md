@@ -1,7 +1,7 @@
 # 01 · Ring buffer + UART command-line shell
 
-**Status:** in progress — ring buffer, line editor, tokenizer and command
-dispatch done and tested; host demo next.
+**Status:** in progress — ring buffer, line editor, tokenizer, command
+dispatch and an end-to-end host demo done and tested; final write-up next.
 
 A heap-free byte ring buffer and a small command-line shell of the kind every
 MCU product ships for bring-up, factory test and field debugging. Written in
@@ -123,6 +123,52 @@ unknown command 'blink', type 'help'
 | `shell_printf()` into a fixed stack buffer | No heap; output longer than the buffer is truncated, never overflowed |
 | Distinct status codes | Scripts and tests can tell unknown command, bad argument count, quote errors and handler failures apart |
 
+## Host demo (done)
+
+`demo/` — the whole stack running the way it would on an MCU, with the
+terminal standing in for the UART. Two SPSC ring buffers, one per direction:
+
+```text
+RX:  UART RX ISR --app_uart_rx_isr()--> rx ring (256) --app_poll()--> shell
+TX:  shell output --> tx ring (128) --app_uart_tx_isr()--> UART TX ISR
+```
+
+| File | Role | Portable? |
+|---|---|---|
+| `demo/demo_app.c` | Buffers, ISR entry points, command table (`led`, `status`, `stats`, `echo`) | Yes — unchanged on STM32/nRF52/ESP32 |
+| `demo/uart_port.h` | The two hooks a board supplies: `tx_kick()` and `millis()` | Interface |
+| `demo/main_host.c` | Linux/macOS port: raw terminal, RX "interrupt" per key, TX "interrupt" to stdout | Host only |
+
+The interrupt handlers only move one byte in or out of a ring buffer; all
+parsing and command execution happens in `app_poll()` in the main loop, so
+interrupt latency does not depend on what the commands do. When the TX
+buffer is full the writer waits for the TX interrupt to free space instead of
+dropping output, which is why the 300-byte `help` listing arrives intact
+through a 128-byte buffer. The `stats` command reports dropped RX bytes and
+the RX high-water mark — the numbers you need to size the buffers on real
+hardware.
+
+```sh
+./build/shell_demo                         # interactive, Ctrl-D to quit
+./build/shell_demo demo/demo_session.txt   # replay a scripted session
+```
+
+```text
+> led 2 on
+LED 2 on
+> led 7 on
+led: index must be 0..3
+> echo "hello   world" from the host
+hello   world from the host
+> stats
+rx: 92 bytes, 0 dropped, peak fill 64/256
+tx: 637 bytes, 0 waits for buffer space (128-byte buffer)
+```
+
+In interactive mode the terminal is put in raw mode, so keys arrive exactly
+as a serial terminal sends them (Enter = CR, Backspace = DEL, Ctrl-C = 0x03,
+arrows = escape sequences) and the portable line editor does all the work.
+
 ## Build and test
 
 ```sh
@@ -140,3 +186,5 @@ Tests build with AddressSanitizer and UndefinedBehaviorSanitizer by default
 | `line_editor` | 13 | CR/LF/CRLF folding, overflow policy, Ctrl-C, escape sequences, exact echo bytes |
 | `tokenizer` | 11 | Quotes and escapes, empty arguments, argument limit, unterminated quotes |
 | `shell` | 19 | Table validation, dispatch, argument-count checks, exact help output, byte-by-byte feed with prompt, over-long lines, `printf` truncation |
+| `demo_app` | 13 | Fake UART port; RX burst overflow counted and recovered from; `help` intact through a slow UART that sends one byte per kick; LED argument validation incl. 26-digit index |
+| `demo_session` | 1 | Runs the real `shell_demo` binary on a scripted session and compares the whole terminal transcript byte for byte |

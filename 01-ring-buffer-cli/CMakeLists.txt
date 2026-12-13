@@ -18,10 +18,19 @@ add_library(shell src/line_editor.c src/tokenizer.c src/shell.c)
 target_include_directories(shell PUBLIC include)
 target_compile_options(shell PRIVATE ${LIB_WARNINGS})
 
+add_library(demo_app demo/demo_app.c)
+target_include_directories(demo_app PUBLIC demo)
+target_link_libraries(demo_app PUBLIC shell ring_buffer)
+target_compile_options(demo_app PRIVATE ${LIB_WARNINGS})
+
+add_executable(shell_demo demo/main_host.c)
+target_link_libraries(shell_demo PRIVATE demo_app)
+target_compile_options(shell_demo PRIVATE ${LIB_WARNINGS})
+
 enable_testing()
 
-set(TEST_NAMES ring_buffer line_editor tokenizer shell)
-set(SANITIZED_TARGETS ring_buffer shell)
+set(TEST_NAMES ring_buffer line_editor tokenizer shell demo_app)
+set(SANITIZED_TARGETS ring_buffer shell demo_app shell_demo)
 
 foreach(name ${TEST_NAMES})
     add_executable(test_${name} test/test_${name}.c)
@@ -34,6 +43,15 @@ target_link_libraries(test_ring_buffer PRIVATE ring_buffer)
 target_link_libraries(test_line_editor PRIVATE shell)
 target_link_libraries(test_tokenizer PRIVATE shell)
 target_link_libraries(test_shell PRIVATE shell)
+target_link_libraries(test_demo_app PRIVATE demo_app)
+
+# End-to-end: replay a scripted session through the real host binary.
+add_test(NAME demo_session
+         COMMAND ${CMAKE_COMMAND}
+                 -DDEMO=$<TARGET_FILE:shell_demo>
+                 -DSCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/demo/demo_session.txt
+                 -DEXPECTED=${CMAKE_CURRENT_SOURCE_DIR}/demo/demo_session.expected
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/demo/run_demo_session.cmake)
 
 if(ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     foreach(tgt ${SANITIZED_TARGETS})

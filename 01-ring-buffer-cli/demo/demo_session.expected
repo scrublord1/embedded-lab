@@ -1,0 +1,26 @@
+
+embedded-lab shell demo - type 'help'
+> help
+Commands:
+  help [command]             List commands, or show usage of one
+  led <0-3> <on|off|toggle>  Switch a simulated LED
+  status                     Show uptime and LED states
+  stats                      Show UART ring buffer counters
+  echo [text...]             Print the arguments (quotes ok)
+> led 2 on
+LED 2 on
+> led 0 toggle
+LED 0 on
+> led 7 on
+led: index must be 0..3
+> echo "hello   world" from the host
+hello   world from the host
+> help led
+usage: led <0-3> <on|off|toggle>
+Switch a simulated LED
+> blink
+unknown command 'blink', type 'help'
+> stats
+rx: 92 bytes, 0 dropped, peak fill 64/256
+tx: 637 bytes, 0 waits for buffer space (128-byte buffer)
+> 
