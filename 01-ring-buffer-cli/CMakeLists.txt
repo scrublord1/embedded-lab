@@ -27,10 +27,20 @@ add_executable(shell_demo demo/main_host.c)
 target_link_libraries(shell_demo PRIVATE demo_app)
 target_compile_options(shell_demo PRIVATE ${LIB_WARNINGS})
 
+# RX buffer sizing simulator (results in docs/, see tools/plot_rx_sizing.py).
+add_library(rx_sim tools/rx_sim.c)
+target_include_directories(rx_sim PUBLIC tools)
+target_link_libraries(rx_sim PUBLIC ring_buffer)
+target_compile_options(rx_sim PRIVATE ${LIB_WARNINGS})
+
+add_executable(rx_sizing tools/rx_sizing.c)
+target_link_libraries(rx_sizing PRIVATE rx_sim)
+target_compile_options(rx_sizing PRIVATE ${LIB_WARNINGS})
+
 enable_testing()
 
-set(TEST_NAMES ring_buffer line_editor tokenizer shell demo_app)
-set(SANITIZED_TARGETS ring_buffer shell demo_app shell_demo)
+set(TEST_NAMES ring_buffer line_editor tokenizer shell demo_app rx_sim)
+set(SANITIZED_TARGETS ring_buffer shell demo_app shell_demo rx_sim rx_sizing)
 
 foreach(name ${TEST_NAMES})
     add_executable(test_${name} test/test_${name}.c)
@@ -44,6 +54,7 @@ target_link_libraries(test_line_editor PRIVATE shell)
 target_link_libraries(test_tokenizer PRIVATE shell)
 target_link_libraries(test_shell PRIVATE shell)
 target_link_libraries(test_demo_app PRIVATE demo_app)
+target_link_libraries(test_rx_sim PRIVATE rx_sim)
 
 # End-to-end: replay a scripted session through the real host binary.
 add_test(NAME demo_session
