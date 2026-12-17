@@ -1,7 +1,7 @@
 # 02 · Fixed-point Q15 filters
 
-**Status:** in progress — Q15 arithmetic core, moving-average filter and
-FIR filter done, 29 unit tests under AddressSanitizer and
+**Status:** in progress — Q15 arithmetic core, moving-average, FIR and
+IIR biquad filters done, 41 unit tests under AddressSanitizer and
 UndefinedBehaviorSanitizer.
 
 A small filter library for MCUs without a floating-point unit (Cortex-M0+,
@@ -68,6 +68,52 @@ same order as scipy's `lfilter(b, 1, x)`.
 A test-designed 63-tap Hamming low-pass (cut-off 0.1 fs) with Q15
 coefficients measures +0.02 dB at 0.02 fs and −64.3 dB at 0.25 fs.
 
+### IIR biquad cascade — `include/biquad.h`
+
+`y[n] = b0·x[n] + b1·x[n-1] + b2·x[n-2] − a1·y[n-1] − a2·y[n-2]` per stage,
+stages in series. Same second-order-sections layout and sign convention as
+scipy's `butter(..., output='sos')` / `sosfilt`, so a scipy design drops in.
+
+- **Coefficients with a post-shift.** Biquad coefficients reach ±2 (a
+  low-pass has a1 close to −2), so they are stored as Q15 integers scaled
+  down by 2^s: s = 1 is Q14, range [−2, 2), for low/high/band-pass and
+  notch; s = 2 is Q13 for EQ sections that boost.
+- **Direct form I.** Each stage keeps its last two inputs and outputs, all
+  ordinary Q15 samples, and rounds once. No internal node can overflow,
+  unlike direct form II, whose internal signal can be much larger than the
+  input.
+- **64-bit accumulator.** Five products can sum to 5 × 2^30, beyond 32
+  bits; the sum is exact in 64 bits and rounded half up and saturated once
+  per stage, so overload clips instead of wrapping inside the feedback loop.
+
+A 2nd-order Butterworth low-pass at 0.05 fs (coefficients
+`{329, 658, 329, −25576, 10508}` in Q14) measures:
+
+| Frequency | Measured | Exact response of the Q14 coefficients |
+|---|---|---|
+| 0.005 fs | 0.000 dB | 0.000 dB |
+| 0.02 fs | −0.106 dB | −0.107 dB |
+| 0.05 fs (cut-off) | −3.011 dB | −3.011 dB |
+| 0.2 fs | −26.474 dB | −26.473 dB |
+| 0.4 fs | −51.560 dB | −51.542 dB |
+
+**The fixed-point catch: limit cycles.** With zero input, a rounded
+recursive filter need not decay to zero. Each output is the fed-back past
+outputs plus at most 0.5 LSB of rounding error, so the leftover can never
+exceed 0.5 LSB × Σ|h[n]| of the feedback part 1/A(z), a bound the tests
+check on 20 pole pairs. Measured after 30 000 silent samples (single
+stage, s = 1):
+
+| Pole radius | 0.01 rad/sample | 0.6 rad/sample | 3.0 rad/sample |
+|---|---|---|---|
+| 0.90 | stuck at −31 LSB (bound 49.6) | stuck at 1 LSB (5.9) | ±12 LSB (21.7) |
+| 0.99 | stuck at −2622 LSB (2910.6) | ±8 LSB (56.7) | ±25 LSB (226.6) |
+| 0.995 | stuck at 4015 LSB (6197.1) | ±11 LSB (113.3) | ±27 LSB (453.1) |
+
+Mid-band poles leave a few LSB; poles close to z = 1 (very low cut-off or
+high Q) can leave 12 % of full scale. For such filters, decimate first so
+the cut-off is a larger fraction of the sample rate.
+
 ## Build and test
 
 ```sh
@@ -81,9 +127,9 @@ ctest --test-dir build --output-on-failure
 | `q15` | 9 | Saturation at both ends; `q15_mul` equals an independent reference on 2 million random pairs and equals negation for all 65536 inputs times -1.0; rounding has no DC bias; float conversion is exact for every Q15 value |
 | `moving_average` | 9 | Matches a recompute-from-scratch reference for 12 window lengths (1 to 1000) on 20 000 random samples; worst-case N = 65535 at full scale does not overflow; the sum is exactly 0 again after 10^6 random samples |
 | `fir` | 11 | Impulse response is exactly the coefficient table; matches a direct-convolution reference for 11 tap counts (1 to 256) on 20 000 random samples, with and without saturation; 1 tap equals `q15_mul` for all 65536 inputs; rounding happens once per output; a 1.8 partial sum comes back to 0.9 exactly; the worst case 32767 taps × (−1)·(−1) fits the accumulator; a low-pass passes 0.02 fs within 0.05 dB and rejects 0.25 fs by more than 60 dB; a symmetric filter delays by exactly (N−1)/2 samples |
+| `biquad` | 12 | Matches an independent full-history reference bit for bit on 20 random stable cascades (1 to 8 stages, post-shift 0 to 3, with and without clipping); a unity stage passes all 65536 inputs unchanged; rounding happens once per stage; the worst-case 5 × 2^30 sum fits the accumulator and overload clips to the right rail; a Butterworth low-pass is within 0.05 dB of its exact response and −3.01 dB at cut-off; a 2-stage cascade equals the stages run one after another; zero-input limit cycles never exceed the 0.5 × Σ\|h\| bound |
 
 ## Next milestones
 
-IIR biquad (direct form I) → Python
-script that designs filters with scipy and exports test vectors as C
-headers → frequency-response plots → final README.
+Python script that designs filters with scipy and exports test vectors
+as C headers → frequency-response plots → final README.

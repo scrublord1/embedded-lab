@@ -9,7 +9,7 @@ tests, test vectors and plots. Each folder is a self-contained project.
 | # | Project | Status | What it proves |
 |---|---|---|---|
 | 01 | [Ring buffer + UART shell](01-ring-buffer-cli/) | Done | Lock-free ISR-to-main-loop data flow and a debug CLI in 2.2 KB of Cortex-M flash, 75 tests, plus an RX buffer sizing rule verified by simulation |
-| 02 | [Fixed-point Q15 filters](02-fixed-point-filters/) | In progress | Q15 maths that rounds without DC bias, a drift-free moving average and an FIR with a 64-bit accumulator that cannot overflow, 29 tests so far; IIR biquad and scipy test vectors next |
+| 02 | [Fixed-point Q15 filters](02-fixed-point-filters/) | In progress | Q15 maths that rounds without DC bias, a drift-free moving average, an FIR that cannot overflow and an IIR biquad cascade with measured limit-cycle bounds, 41 tests so far; scipy test vectors next |
 
 Planned projects are listed in [ROADMAP.md](ROADMAP.md); day-by-day work is in
 [PROGRESS.md](PROGRESS.md).

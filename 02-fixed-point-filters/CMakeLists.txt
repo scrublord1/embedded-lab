@@ -12,7 +12,7 @@ set(TEST_WARNINGS -Wall -Wextra -Wpedantic -Werror)
 
 find_library(MATH_LIBRARY m)
 
-add_library(dsp src/q15.c src/moving_average.c src/fir.c)
+add_library(dsp src/q15.c src/moving_average.c src/fir.c src/biquad.c)
 target_include_directories(dsp PUBLIC include)
 target_compile_options(dsp PRIVATE ${LIB_WARNINGS})
 if(MATH_LIBRARY)
@@ -21,7 +21,7 @@ endif()
 
 enable_testing()
 
-set(TEST_NAMES q15 moving_average fir)
+set(TEST_NAMES q15 moving_average fir biquad)
 set(SANITIZED_TARGETS dsp)
 
 foreach(name ${TEST_NAMES})
