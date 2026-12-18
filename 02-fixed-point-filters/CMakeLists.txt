@@ -21,7 +21,7 @@ endif()
 
 enable_testing()
 
-set(TEST_NAMES q15 moving_average fir biquad)
+set(TEST_NAMES q15 moving_average fir biquad vectors)
 set(SANITIZED_TARGETS dsp)
 
 foreach(name ${TEST_NAMES})

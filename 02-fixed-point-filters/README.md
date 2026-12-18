@@ -1,8 +1,9 @@
 # 02 · Fixed-point Q15 filters
 
 **Status:** in progress — Q15 arithmetic core, moving-average, FIR and
-IIR biquad filters done, 41 unit tests under AddressSanitizer and
-UndefinedBehaviorSanitizer.
+IIR biquad filters done and checked against scipy-designed test vectors,
+45 unit tests under AddressSanitizer and UndefinedBehaviorSanitizer plus
+12 pytest checks for the vector generator.
 
 A small filter library for MCUs without a floating-point unit (Cortex-M0+,
 many Cortex-M3 parts) or where float is too slow for the sample rate: FIR,
@@ -114,6 +115,75 @@ Mid-band poles leave a few LSB; poles close to z = 1 (very low cut-off or
 high Q) can leave 12 % of full scale. For such filters, decimate first so
 the cut-off is a larger fraction of the sample rate.
 
+## Verified against scipy test vectors
+
+`tools/gen_test_vectors.py` designs seven filters with `scipy.signal`,
+quantises them exactly as firmware would, and writes
+`test/vectors/filter_vectors.h`. The C test `test/test_vectors.c` runs the
+library over the same inputs and checks two things:
+
+1. **Bit-exact output.** The script contains an integer model of each
+   filter, written from the rounding rules in the headers, not translated
+   from the C source (the moving average recomputes every window sum, the
+   FIR is one `numpy.convolve`, the biquad reads full histories instead of
+   delay lines). Every C output sample must equal the model's, for a
+   chirp-plus-noise input and for a full-scale overload input that makes
+   the filters clip.
+2. **Error against scipy within a proven bound.** scipy runs the same
+   quantised coefficients in double precision. The C output may differ
+   only by the rounding the fixed-point code does on purpose:
+   - Moving average and FIR round once per output from an exact integer
+     sum, so the error can never exceed 0.5 LSB.
+   - A biquad cascade rounds once per stage, and each rounding error
+     (at most 0.5 LSB) is fed back through that stage's poles and filtered
+     by every later stage. The bound is
+     0.5 × Σₖ Σₙ |gₖ[n]|, where gₖ is the impulse response of
+     1/Aₖ(z) followed by stages k+1 … K. The script computes it per filter.
+
+Two practical steps happen in the script before the IIR coefficients are
+quantised:
+
+- **Section scaling.** scipy's `output='sos'` puts the whole gain in the
+  first section and leaves the others as b = [1, 2, 1]. b1 = 2.0 does not
+  fit Q14's range [−2, 2), and a stage with gain above 1 can clip inside
+  the filter. Each section's b coefficients are multiplied so the cascade
+  up to that section peaks at exactly 1 (L∞ scaling); the last section
+  takes the remaining factor, so the overall response does not change.
+  `butter(4, 0.1)` becomes `{1014, 2028, 1014, −17180, 4852}` and
+  `{1277, 2554, 1277, −21642, 10367}` in Q14.
+- **Post-shift choice.** The smallest post-shift whose range holds every
+  coefficient, so no precision is wasted.
+
+Results over the 1000-sample mix input (1 LSB = 2⁻¹⁵ of full scale, about
+0.003 %):
+
+| Filter | scipy design | Size | Max error vs scipy | Bound | Max error vs unquantised design | Clipped outputs, overload input |
+|---|---|---|---|---|---|---|
+| `ma8` | moving average, N = 8 (shift path) | N = 8 | 0.500 LSB | 0.5 | 0.50 LSB | 0 |
+| `ma10` | moving average, N = 10 (divide path) | N = 10 | 0.500 LSB | 0.5 | 0.50 LSB | 0 |
+| `fir_lp31` | `firwin(31, 0.1, fs=1)` | 31 taps | 0.500 LSB | 0.5 | 1.45 LSB | 80 |
+| `fir_bp48` | `remez(48, [0, 0.08, 0.12, 0.2, 0.24, 0.5], [0, 1, 0], fs=1)` | 48 taps | 0.500 LSB | 0.5 | 1.69 LSB | 0 |
+| `iir_lp4` | `butter(4, 0.1, fs=1, output='sos')` | 2 stages, Q14 | 2.769 LSB | 5.793 | 3.97 LSB | 48 |
+| `iir_hp4` | `cheby1(4, 1, 0.05, 'highpass', fs=1, output='sos')` | 2 stages, Q14 | 7.587 LSB | 34.065 | 7.76 LSB | 33 |
+| `iir_bp6` | `ellip(3, 0.5, 50, [0.15, 0.25], 'bandpass', fs=1, output='sos')` | 3 stages, Q14 | 3.952 LSB | 12.045 | 4.07 LSB | 0 |
+
+"Max error vs unquantised design" adds the effect of rounding the
+coefficients themselves. The high-pass at 0.05 fs has the largest error and
+bound: its poles sit close to z = 1, so each rounding error is fed back
+many times before it dies away, the same effect the limit-cycle table
+above shows.
+
+Regenerate the vectors and run the generator's own checks:
+
+```sh
+python3 tools/gen_test_vectors.py test/vectors/filter_vectors.h   # needs numpy, scipy
+python3 -m pytest tools                                            # needs pytest
+```
+
+The generator is deterministic; with the numpy and scipy versions named
+in the header, a pytest check confirms the committed header is exactly
+what the script produces.
+
 ## Build and test
 
 ```sh
@@ -128,8 +198,8 @@ ctest --test-dir build --output-on-failure
 | `moving_average` | 9 | Matches a recompute-from-scratch reference for 12 window lengths (1 to 1000) on 20 000 random samples; worst-case N = 65535 at full scale does not overflow; the sum is exactly 0 again after 10^6 random samples |
 | `fir` | 11 | Impulse response is exactly the coefficient table; matches a direct-convolution reference for 11 tap counts (1 to 256) on 20 000 random samples, with and without saturation; 1 tap equals `q15_mul` for all 65536 inputs; rounding happens once per output; a 1.8 partial sum comes back to 0.9 exactly; the worst case 32767 taps × (−1)·(−1) fits the accumulator; a low-pass passes 0.02 fs within 0.05 dB and rejects 0.25 fs by more than 60 dB; a symmetric filter delays by exactly (N−1)/2 samples |
 | `biquad` | 12 | Matches an independent full-history reference bit for bit on 20 random stable cascades (1 to 8 stages, post-shift 0 to 3, with and without clipping); a unity stage passes all 65536 inputs unchanged; rounding happens once per stage; the worst-case 5 × 2^30 sum fits the accumulator and overload clips to the right rail; a Butterworth low-pass is within 0.05 dB of its exact response and −3.01 dB at cut-off; a 2-stage cascade equals the stages run one after another; zero-input limit cycles never exceed the 0.5 × Σ\|h\| bound |
+| `vectors` | 4 | Every filter (2 moving averages, 2 FIRs, 3 IIR cascades designed with scipy) is bit-exact against the integer model on a chirp-plus-noise input and on a full-scale overload input; the error against scipy's double-precision output never exceeds the proven rounding bound and is non-zero, so the reference is independent; processing in 37-sample chunks in place gives the same output as one block |
 
 ## Next milestones
 
-Python script that designs filters with scipy and exports test vectors
-as C headers → frequency-response plots → final README.
+Frequency-response and error plots from the Q15 filters → final README.
