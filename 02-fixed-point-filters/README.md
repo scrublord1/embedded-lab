@@ -1,9 +1,10 @@
 # 02 · Fixed-point Q15 filters
 
 **Status:** in progress — Q15 arithmetic core, moving-average, FIR and
-IIR biquad filters done and checked against scipy-designed test vectors,
-45 unit tests under AddressSanitizer and UndefinedBehaviorSanitizer plus
-12 pytest checks for the vector generator.
+IIR biquad filters done, checked against scipy-designed test vectors and
+swept with sine waves for measured frequency-response plots. 55 unit tests
+under AddressSanitizer and UndefinedBehaviorSanitizer plus 14 pytest checks
+for the Python tools.
 
 A small filter library for MCUs without a floating-point unit (Cortex-M0+,
 many Cortex-M3 parts) or where float is too slow for the sample rate: FIR,
@@ -177,12 +178,93 @@ Regenerate the vectors and run the generator's own checks:
 
 ```sh
 python3 tools/gen_test_vectors.py test/vectors/filter_vectors.h   # needs numpy, scipy
-python3 -m pytest tools                                            # needs pytest
+python3 -m pytest tools                                            # needs pytest, matplotlib
 ```
 
 The generator is deterministic; with the numpy and scipy versions named
 in the header, a pytest check confirms the committed header is exactly
 what the script produces.
+
+## Frequency response, measured on the C code
+
+![Measured frequency response of the seven test-vector filters](docs/frequency_response.png)
+
+The dots are not a formula: `tools/freq_response.c` feeds each library
+filter a sine wave at 511 frequencies and measures what comes out, the way
+a spectrum analyser would on the target. The lines are the exact response
+of the same Q15 coefficients (solid) and of the original double-precision
+scipy design (dashed).
+
+**How one frequency is measured** (`tools/tone_sweep.h`):
+
+1. Test frequency f = k / N cycles per sample with N = 4096, so exactly k
+   periods fit in the window and the measurement has no leakage: harmonics
+   made by rounding fall in other DFT bins and add nothing to bin k.
+2. Input `x[n] = round(0.25 · sin(2π f n))` (−12 dBFS). The first 4096
+   output samples are thrown away so the start-up transient has died out.
+3. Over the next 4096 samples, input and output are each correlated with
+   e^(−j2πfn) (one DFT bin): `X = (2/N) Σ x[n] e^(−j2πfn)`, same for Y. The
+   length of each complex number is the amplitude, its angle the phase.
+4. Measured response = Y / X. Dividing by the measured X, not the ideal
+   amplitude, cancels the rounding of the input sine itself.
+
+**Why the measurement can be trusted.** If every output sample is within
+B LSB of the exact filter's output (B is the rounding bound from the test
+vectors), then the DFT bin of the difference is at most 2B, so
+`|Y − H·X| ≤ 2B` must hold at every frequency. The unit tests check that
+on every filter, and check that the 0.25 amplitude cannot make any stage
+clip (0.25 × Σ|h[n]| of every cascade prefix is at most 0.73), which the
+bound requires.
+
+| Filter | Max \|measured − exact\| where exact ≥ −20 dB | Stopband: unquantised / Q15 coefficients / measured C | Sweep deviation, % of 2B |
+|---|---|---|---|
+| `ma8` | 0.0020 dB | — | 23.3 % |
+| `ma10` | 0.0021 dB | — | 36.3 % |
+| `fir_lp31` | 0.0016 dB | −51.4 / −51.5 / −51.5 dB (f ≥ 0.16) | 37.3 % |
+| `fir_bp48` | 0.0006 dB | −38.1 / −38.0 / −38.0 dB (f ≤ 0.08, f ≥ 0.24) | 32.0 % |
+| `iir_lp4` | 0.0027 dB | −39.1 / −39.1 / −39.0 dB (f ≥ 0.25) | 11.0 % |
+| `iir_hp4` | 0.0042 dB | −43.7 / −43.7 / −43.8 dB (f ≤ 0.02) | 4.9 % |
+| `iir_bp6` | 0.0033 dB | −50.0 / −50.0 / −50.0 dB (f ≤ 0.04, f ≥ 0.425) | 10.7 % |
+
+What the plot and table show:
+
+- **In the passband the C code is the design.** Measured gain is within
+  0.005 dB of the exact response wherever the response is above −20 dB.
+- **16-bit coefficients cost these designs nothing in stopband
+  attenuation** (the 0.1 dB differences above). Quantisation only moves the
+  deep nulls of `fir_lp31` below −65 dB, visible as the dashed line
+  separating from the solid one.
+- **Below about −70 dB the measurement reaches the rounding-noise floor.**
+  At 0.001 fs the high-pass `iir_hp4` should attenuate by 149 dB; the C
+  code measures −68 dB, because rounding errors fed back through its poles
+  near z = 1 leave 3.3 LSB at that frequency (still only 4.9 % of the 2B
+  limit). For a −12 dBFS input, that is the real-world floor of a Q15
+  biquad, not of the design.
+- Where the output at the test frequency rounds to exactly zero (the
+  `ma8` nulls and some points deep in the `fir_lp31` and `iir_lp4`
+  stopbands), the dot is drawn at the −100 dB floor.
+
+![Rounding error against the proven bounds](docs/rounding_error.png)
+
+Left: the time-domain error against scipy on the mix input. A moving
+average or FIR rounds once from an exact sum, so its error is spread evenly
+over ±0.5 LSB. A biquad's rounding errors are fed back and add up, so the
+spread is wider and bell-shaped. Right: the worst error as a share of the
+proven bound. The FIR and moving-average bound of 0.5 LSB is reached
+exactly; the IIR bounds assume every rounding error lines up the worst
+way, so real signals use 22 to 48 % of them.
+
+Regenerate both plots (needs numpy, scipy, matplotlib):
+
+```sh
+cmake --build build --target freq_response
+python3 tools/plot_freq_response.py build/freq_response docs
+```
+
+The script first checks that the exact response the C tool computes equals
+`scipy.signal.freqz` on the same coefficients (to the 10^-6 dB printed),
+that no point exceeds its 2B limit, and that the C outputs on the mix input
+are bit-exact against the integer model, then prints the table above.
 
 ## Build and test
 
@@ -199,7 +281,9 @@ ctest --test-dir build --output-on-failure
 | `fir` | 11 | Impulse response is exactly the coefficient table; matches a direct-convolution reference for 11 tap counts (1 to 256) on 20 000 random samples, with and without saturation; 1 tap equals `q15_mul` for all 65536 inputs; rounding happens once per output; a 1.8 partial sum comes back to 0.9 exactly; the worst case 32767 taps × (−1)·(−1) fits the accumulator; a low-pass passes 0.02 fs within 0.05 dB and rejects 0.25 fs by more than 60 dB; a symmetric filter delays by exactly (N−1)/2 samples |
 | `biquad` | 12 | Matches an independent full-history reference bit for bit on 20 random stable cascades (1 to 8 stages, post-shift 0 to 3, with and without clipping); a unity stage passes all 65536 inputs unchanged; rounding happens once per stage; the worst-case 5 × 2^30 sum fits the accumulator and overload clips to the right rail; a Butterworth low-pass is within 0.05 dB of its exact response and −3.01 dB at cut-off; a 2-stage cascade equals the stages run one after another; zero-input limit cycles never exceed the 0.5 × Σ\|h\| bound |
 | `vectors` | 4 | Every filter (2 moving averages, 2 FIRs, 3 IIR cascades designed with scipy) is bit-exact against the integer model on a chirp-plus-noise input and on a full-scale overload input; the error against scipy's double-precision output never exceeds the proven rounding bound and is non-zero, so the reference is independent; processing in 37-sample chunks in place gives the same output as one block |
+| `tone_sweep` | 10 | A wire measures gain exactly 1; a 5-sample delay measures phase −2πf·5 within 10^-9; a 0.5 gain tap stays within the 1 LSB rounding limit; the exact moving-average response equals the closed-form Dirichlet kernel and the exact biquad response equals the DFT of the impulse response; the sweep amplitude cannot clip any stage; every test-vector filter stays within 2B of its exact response at 64 frequencies and within 0.01 dB of it wherever the response is above −20 dB |
 
 ## Next milestones
 
-Frequency-response and error plots from the Q15 filters → final README.
+Performance and edge cases (cycles per sample and code size on Cortex-M,
+coefficient-stability checks) → final README.

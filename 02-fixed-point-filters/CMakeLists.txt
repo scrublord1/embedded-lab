@@ -19,10 +19,21 @@ if(MATH_LIBRARY)
     target_link_libraries(dsp PUBLIC ${MATH_LIBRARY})
 endif()
 
+# Frequency-response measurement of the test-vector filters (host-only;
+# results in docs/, see tools/plot_freq_response.py).
+add_library(tone_sweep tools/tone_sweep.c tools/vector_filter.c)
+target_include_directories(tone_sweep PUBLIC tools test)
+target_link_libraries(tone_sweep PUBLIC dsp)
+target_compile_options(tone_sweep PRIVATE ${LIB_WARNINGS})
+
+add_executable(freq_response tools/freq_response.c)
+target_link_libraries(freq_response PRIVATE tone_sweep)
+target_compile_options(freq_response PRIVATE ${LIB_WARNINGS})
+
 enable_testing()
 
-set(TEST_NAMES q15 moving_average fir biquad vectors)
-set(SANITIZED_TARGETS dsp)
+set(TEST_NAMES q15 moving_average fir biquad vectors tone_sweep)
+set(SANITIZED_TARGETS dsp tone_sweep freq_response)
 
 foreach(name ${TEST_NAMES})
     add_executable(test_${name} test/test_${name}.c)
@@ -31,6 +42,8 @@ foreach(name ${TEST_NAMES})
     add_test(NAME ${name} COMMAND test_${name})
     list(APPEND SANITIZED_TARGETS test_${name})
 endforeach()
+
+target_link_libraries(test_tone_sweep PRIVATE tone_sweep)
 
 if(ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     foreach(tgt ${SANITIZED_TARGETS})
